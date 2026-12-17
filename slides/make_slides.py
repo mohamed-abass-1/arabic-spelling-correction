@@ -11,6 +11,8 @@ med = {m: v[-1] for m, v in S['median'].items()}; best = med[S['choice']]
 NAVY = RGBColor(0x14, 0x2E, 0x4F); INK = RGBColor(0x22, 0x22, 0x22)
 TEAM = ['Ehab Maher', 'Mohamed Abbas', 'Abdelrahman El-Leithy', 'Mohamed Abdelmonem Saber']
 SPEAKERS = {1: 0, 2: 0, 3: 1, 4: 0, 5: 1, 6: 1, 7: 3, 8: 3, 9: 2, 10: 2}
+FULL = ['Ehab Maher Abdel Sattar El-Saeed Ramadan', 'Abdelrahman El-Leithy Ibrahim Namsha',
+        'Mohamed Abdelmonem Mohamed El-Sawy Saber', 'Mohamed Abbas Abdel Fattah Hassan Salama']
 prs = Presentation(); prs.slide_width, prs.slide_height = I(13.333), I(7.5)
 
 def slide(title, bullets=(), image=None, table=None, notes=''):
@@ -34,7 +36,7 @@ def slide(title, bullets=(), image=None, table=None, notes=''):
 
 f = lambda x: f'{x:.3g}' if x < 100 else f'{x:,.0f}'
 slide('Fast One-Edit Spelling Correction for Arabic',
-      ['Which index answers fastest at identical accuracy, and at what cost?', 'Team 17: ' + ', '.join(TEAM)],
+      ['Which index answers fastest at identical accuracy, and at what cost?', 'Team 17'] + FULL,
       notes='Introduce the team and the question.')
 slide('Problem', ['Input: a typed word. Output: the closest dictionary word, at most one edit away.',
       'Scanning every word grows linearly with the dictionary.',
