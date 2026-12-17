@@ -1,0 +1,13 @@
+\begin{tabular}{lrrrrrr}
+\toprule
+Candidates or edges per query & 1k & 4k & 16k & 64k & 256k & Slope \\
+\midrule
+Symmetric delete & 3.29 & 5.91 & 12.3 & 25 & 49.5 & 0.37 \\
+Trie, pruned & 470 & 909 & 1,499 & 2,245 & 3,195 & 0.42 \\
+BK-tree & 207 & 548 & 1,260 & 2,717 & 5,474 & 0.89 \\
+RapidFuzz scan & 1,000 & 4,000 & 16,000 & 64,000 & 256,000 & 0.99 \\
+DP scan & 1,000 & 4,000 & 16,000 & 64,000 & 256,000 & 1.06 \\
+Sym.\ delete (ablation) & 3.17 & 5.69 & 11.9 & 24.3 & 48.1 & 0.37 \\
+Trie, unpruned & 2,184 & 7,816 & 28,337 & 103,369 & 386,910 & 1.14 \\
+\bottomrule
+\end{tabular}

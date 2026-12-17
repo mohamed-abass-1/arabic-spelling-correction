@@ -1,0 +1,174 @@
+\documentclass[a4paper,USenglish,thm-restate]{lipics-v2021}
+\usepackage{verbatim,booktabs,xcolor,algorithm,algpseudocode}
+\input{generated/numbers}
+\nolinenumbers
+\hideLIPIcs
+\title{Fast One-Edit Spelling Correction for Arabic: An Experimental Study}
+\titlerunning{One-Edit Arabic Spelling Correction}
+\author{Ehab Maher Abdel Sattar El-Saeed Ramadan}{Algorithms Course, Team 17}{}{}{}
+\author{Abdelrahman El-Leithy Ibrahim Namsha}{Algorithms Course, Team 17}{}{}{}
+\author{Mohamed Abdelmonem Mohamed El-Sawy Saber}{Algorithms Course, Team 17}{}{}{}
+\author{Mohamed Abbas Abdel Fattah Hassan Salama}{Algorithms Course, Team 17}{}{}{}
+\authorrunning{E. Ramadan et al.}
+\Copyright{Ehab Ramadan, Abdelrahman Namsha, Mohamed Saber, and Mohamed Salama}
+\ccsdesc[500]{Theory of computation~Pattern matching}
+\keywords{approximate string matching, spelling correction, Arabic, edit distance, experimental algorithmics}
+\begin{document}
+\maketitle
+\begin{abstract}
+Spelling correction must find the dictionary words near a typed string quickly. We compare three indexes for one-edit Arabic correction: a BK-tree, a symmetric-delete index and a trie carrying a Levenshtein state. All three are written in C++17 and are checked against an exhaustive scan; a RapidFuzz scan is the library baseline. All methods share one ranking rule, so they return identical answers and differ only in cost. Dictionaries of 1,000 to 256,000 words come from a public Arabic subtitle frequency list, with 480 held-out synthetic errors. At 256,000 words the symmetric-delete index answers in \BestUs{}\,$\mu$s per query, \TrieRatio$\times$ faster than the pruned trie and \BKRatio$\times$ faster than the BK-tree. It pays with \BestMiB{}\,MiB of index memory against \TrieMiB{}\,MiB for the trie. Removing trie pruning costs a factor of \PruneRatio. Accuracy under the shared rule falls from \AccSmall{} to \AccLarge{} as the dictionary grows, mainly because a deletion often produces another valid word. Faster search cannot repair this; it needs context or a better ranking model.
+\end{abstract}
+
+\section{Introduction}
+A spelling corrector that works on isolated words receives a typed string $q$ and returns a dictionary word close to it. A direct solution computes the edit distance between $q$ and every word, which costs time linear in the dictionary size $N$. Interactive editors, search boxes and optical character recognition pipelines repeat this step very often, so indexes that avoid most of the dictionary matter.
+
+Arabic is an interesting case. Its alphabet is small compared with the number of word forms, clitics attach to stems, and short vowels are normally omitted. Many short strings are therefore valid words, and neighbouring words are dense. Dense neighbourhoods affect both the work an index performs and the chance that the intended word is the one returned.
+
+Our research question is: \emph{at equal top-one accuracy, which of a BK-tree, a symmetric-delete index and a Levenshtein trie answers one-edit Arabic queries fastest, and at what memory and construction cost?}
+
+\subparagraph*{Contributions.}
+\begin{itemize}
+\item C++17 implementations of the three indexes and an exhaustive reference, with a common ranking rule that makes their answers identical by construction and testable.
+\item A reproducible benchmark from a pinned public frequency list, with five dictionary sizes spanning a factor of 256 and a fixed set of synthetic one-edit queries.
+\item Measurements of latency, work, memory and build time, with paired significance tests and two ablations (trie pruning and duplicate suppression).
+\item An error analysis by edit type showing where a purely lexical rule fails on Arabic, and that the failures do not depend on the index.
+\end{itemize}
+
+\section{Related Work}
+\subparagraph*{Edit distance.} Levenshtein~\cite{levenshtein} introduced the insertion, deletion and substitution metric used here, and Wagner and Fischer~\cite{wagner} gave the $O(mn)$ dynamic program. Myers~\cite{myers} evaluates the same recurrence with bit-parallel operations, and RapidFuzz~\cite{rapidfuzz} packages optimised variants. Navarro~\cite{navarro} surveys the field. These works speed up or classify the comparison itself; we study how often the comparison can be avoided, and include one optimised scorer to separate the two effects.
+
+\subparagraph*{Dictionary indexes.} Burkhard and Keller~\cite{bk} organise a collection by distances to pivots and prune with the triangle inequality. Mihov and Schulz~\cite{mihov} intersect a dictionary automaton with a Levenshtein automaton. SymSpell~\cite{symspell} precomputes deletion variants so that candidates are found by hashing. The methods are usually presented on their own workloads. We run one representative of each idea on identical dictionaries, queries and tie rules. Our trie simulates the automaton state with a dynamic programming row, which is simpler than the universal automaton of Mihov and Schulz, so our numbers do not measure their construction.
+
+\subparagraph*{Arabic correction.} The QALB shared tasks~\cite{qalb1,qalb2} evaluate correction of running Arabic text, and Hassan et al.~\cite{hassan} add supervised scoring of candidates. Eryani et al.~\cite{madar} study spelling convention across dialects. These studies measure correction quality in context. We isolate candidate retrieval, so our accuracy figures are not comparable with theirs; our error analysis indicates why the context they use is needed.
+
+\subparagraph*{Data and testing.} Frequencies derive from the OpenSubtitles collection~\cite{opensubtitles} as distributed by the FrequencyWords project~\cite{frequencywords}. Paired comparisons use the Wilcoxon signed-rank test~\cite{wilcoxon}.
+
+\section{Algorithms and Implementation}
+Let $m=|q|$, let $L\le 12$ be the longest word and $N$ the number of words. Words are stored as UTF-32 strings, so each Arabic letter is one symbol. Words are numbered by decreasing frequency. Among all words within distance one of $q$, every method returns the one minimising the pair (distance, rank), or nothing if there is none. An exact match therefore always wins, and ties at distance one go to the more frequent word.
+
+\subsection{Exhaustive scan}
+The reference computes the full Wagner--Fischer table for every word:
+\[ D_{i,j}=\min\{D_{i-1,j}+1,\;D_{i,j-1}+1,\;D_{i-1,j-1}+[a_i\ne q_j]\}. \]
+It costs $O(NLm)$ time and uses a fixed $24\times24$ table. The \emph{RapidFuzz scan} builds a cached scorer for $q$ and applies it to every word with a score cut-off of one. It keeps the linear number of comparisons but makes each far cheaper.
+
+\subsection{BK-tree}
+Words are inserted in rank order. At each node the distance $d$ to the node's word selects a child, which is created if absent. A query computes $d$ at a node and descends only into children whose edge label lies in $[d-1,d+1]$: by the triangle inequality, no word elsewhere can be within distance one. The exact value of $d$ is required, so a scorer that stops early at the cut-off cannot be used at pivots. Each visit costs $O(Lm)$; the number of visits $V$ is at most $N$. Children are held in an ordered map. Space is $O(N)$.
+
+\subsection{Trie with a Levenshtein state}
+Each node is a prefix. Traversal computes one table row per edge, so words sharing a prefix share rows. All values along any extension of a prefix are at least the minimum of its row, hence a subtree can be discarded as soon as that minimum exceeds one (Algorithm~\ref{alg:trie}). Children are stored as vectors of (letter, node) pairs. For $P$ traversed edges the query costs $O(Pm)$, and $P$ is at most the number of prefixes, itself at most $NL$. The \emph{unpruned} ablation removes only the test on the row minimum.
+
+\begin{algorithm}[t]
+\caption{Pruned trie search}\label{alg:trie}
+\begin{algorithmic}[1]
+\Procedure{Walk}{node $t$, depth $h$, query $q$, best}
+\For{each child $(c,u)$ of $t$}
+  \State compute row $h$ from row $h-1$ for letter $c$
+  \If{the minimum of row $h$ is at most 1}
+    \If{$u$ ends a word $w$} update best with $(D_{h,|q|},\mathrm{rank}(w))$ \EndIf
+    \State \Call{Walk}{$u$, $h+1$, $q$, best}
+  \EndIf
+\EndFor
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Symmetric-delete index}
+The index maps each word, and each string obtained by deleting one of its letters, to the ranks of the words producing it. A query generates the same $O(m)$ keys, looks them up and verifies every candidate with the dynamic program. Coverage at radius one is immediate: for an insertion or deletion the shorter string is a common key, and for a substitution deleting the differing position from both strings gives a common key. A shared key does not imply distance one, hence verification. Repeated letters yield identical deletions, which are generated once.
+
+Generating and hashing the keys costs $O(m^2)$, and verifying $C$ candidates costs $O(CLm)$. The index stores $O(NL)$ postings and $O(NL^2)$ key characters. The \emph{duplicate suppression} variant marks candidates already checked in the current query with a generation counter; the other variant may verify a word more than once. The variant used in the main comparison is chosen on development queries only.
+
+\section{Experimental Setup}
+\subparagraph*{Dictionaries.} We use the full Arabic list of FrequencyWords~\cite{frequencywords} at a fixed commit. After NFC normalisation we remove diacritics and tatweel, keep strings of 3--12 Arabic letters, merge duplicate counts and order by count, then code point. Hamza and alef forms are not conflated. The five nested dictionaries are the first 1,000, 4,000, 16,000, 64,000 and 256,000 words. The list comes from subtitles, so it reflects translated dialogue and contains some misspellings, particularly in its tail.
+
+\subparagraph*{Queries.} With seed 1701 we sample 576 distinct targets from the 1,000 most frequent words, which keeps every target present at every size. Targets receive, in rotation, one deletion, substitution or insertion at a uniform position. Queries form 48 blocks of 12. The first 8 blocks are the development set; the remaining 40 blocks (480 queries) are held out. Only the duplicate-suppression choice is tuned.
+
+\subparagraph*{Correctness.} Before any timing, the program runs 200 random dictionaries of 60 words over a four-letter alphabet with 100 queries each, and requires all seven methods to agree. The tiny alphabet creates many ties and key collisions. It then requires agreement with the scan on every benchmark query at every size. The program stops at the first disagreement.
+
+\subparagraph*{Timing and memory.} All methods are in one binary built with \texttt{g++ -std=c++17 -O3 -DNDEBUG} and run on one thread. Each timed sample repeats a block until at least 200\,$\mu$s have elapsed and reports time per query. There are five rounds, with the method order rotated; hash indexes receive an additional warm-up pass. Input parsing and index construction are excluded from query time. Construction is timed separately over five repetitions. Index memory is the growth in live heap bytes measured by replacing the global allocation operators; it includes container overhead but not allocator metadata or the shared word array.
+
+\subparagraph*{Statistics.} For each method and block we take the median over rounds, then report the median and quartiles over the 40 held-out blocks. Each method is compared with the selected symmetric-delete variant by a two-sided Wilcoxon signed-rank test over blocks, with Holm correction across all 30 comparisons. Growth exponents are least-squares slopes of log time against log $N$.
+
+\subparagraph*{Environment.}
+\begingroup\scriptsize\verbatiminput{generated/environment.txt}\endgroup
+
+\section{Results}
+\subsection{Query latency}
+Table~\ref{tab:latency} gives the main result and Table~\ref{tab:spread} the spread and tests at the largest size. The symmetric-delete index is the fastest at every size. At 256,000 words it is \TrieRatio$\times$ faster than the trie, \BKRatio$\times$ faster than the BK-tree and \RFRatio$\times$ faster than the RapidFuzz scan.
+
+\begin{table}[t]
+\caption{Median query time in microseconds on 40 held-out blocks, by dictionary size. Bold marks the fastest in each column; $^{*}$ marks a significant difference from the selected symmetric-delete variant (Holm-adjusted $p<0.05$).}\label{tab:latency}
+\centering\small\input{generated/latency}
+\end{table}
+\begin{table}[t]
+\caption{Spread and significance at 256,000 words (times in $\mu$s; ratio to the selected variant).}\label{tab:spread}
+\centering\small\input{generated/spread}
+\end{table}
+
+\subsection{Scaling and work}
+Figure~\ref{fig:scaling} shows time on log--log axes and Table~\ref{tab:work} the machine-independent work. A unit of work is a verified candidate for the hash index, a traversed edge for a trie and a distance computation for the BK-tree and scans, so units should be compared along a row, not between rows.
+\begin{figure}[t]
+\centering\includegraphics[width=\linewidth]{generated/scaling}
+\caption{Median query time against dictionary size, both axes logarithmic.}\label{fig:scaling}
+\end{figure}
+\begin{table}[t]
+\caption{Mean work per held-out query. The slope is the fitted exponent of query \emph{time} against $N$.}\label{tab:work}
+\centering\small\input{generated/work}
+\end{table}
+
+\subsection{Memory and construction}
+The speed of the hash index is bought with space and construction time (Table~\ref{tab:index}, Figure~\ref{fig:memory}). At 256,000 words it occupies \BestMiB{}\,MiB, against \TrieMiB{}\,MiB for the trie and \BKMiB{}\,MiB for the BK-tree. The scans need no index.
+\begin{table}[t]
+\caption{Index memory and median construction time over five builds.}\label{tab:index}
+\centering\small\input{generated/index}
+\end{table}
+\begin{figure}[t]
+\centering\includegraphics[width=.85\linewidth]{generated/memory}
+\caption{Index memory against dictionary size.}\label{fig:memory}
+\end{figure}
+
+\subsection{Ablations}
+Disabling pruning multiplies the trie's time at 256,000 words by \PruneRatio. Sharing prefixes is therefore not enough by itself: the lower bound on the row is what makes the trie useful. Suppressing duplicate candidates removes only a few percent of verifications (Table~\ref{tab:work}), and its time difference, although it can be statistically detectable, is only about 2\% at the largest size and not practically important: the cost of marking roughly offsets the saved distance computations.
+
+\section{Analysis}
+\subsection{Why the methods differ}
+\subparagraph*{Symmetric delete.} The number of lookups depends on the query length, not on $N$. Only the posting lists grow, from a few candidates to about fifty, which explains the sublinear fitted exponent of \BestSlope. The exponent is not zero because denser dictionaries put more words behind each key, and a larger table is also less cache friendly.
+
+\subparagraph*{Trie.} Pruning confines the search to prefixes within one edit of a prefix of $q$. Near the root almost every letter survives, so the frontier fills as the dictionary covers more of the possible short prefixes, and growth slows relative to $N$ (exponent \TrieSlope).
+
+\subparagraph*{BK-tree.} At 256,000 words the tree visits only \BKShare{} of the words, yet its time grows with exponent \BKSlope. The time per visited node rises from \PerNodeSmall{}\,ns at 1,000 words to \PerNodeLarge{}\,ns at 256,000. We attribute this mainly to memory locality: visited nodes, their map entries and their strings are scattered on the heap. Short repeated blocks may also flatter the small sizes through branch prediction. We did not record hardware counters, so both explanations are hypotheses. The practical lesson is that the number of distance computations badly predicts BK-tree time at scale: it beats the RapidFuzz scan by a small factor although it compares about fifty times fewer words.
+
+\subparagraph*{Scans.} Both scans grow almost linearly, as the $O(N)$ analysis predicts; the excess over exponent one (\ScanSlope{} for our scan) is consistent with the data outgrowing the faster caches. RapidFuzz is a constant factor faster than our scalar program, which changes the baseline but not the ordering against the hash index or the trie.
+
+\subsection{Theory and practice}
+Worst-case bounds do not separate the three indexes: each can be forced to inspect the whole dictionary. The measured gaps of one to three orders of magnitude come from how much of the dictionary typical Arabic queries touch and from memory behaviour. The unpruned trie, asymptotically no worse than a scan in edges, is slower than the scan at the larger sizes because it follows pointers for every prefix.
+
+\subsection{Where correction fails}
+All methods return the same word, so accuracy is a property of the ranking rule and dictionary. It drops as the dictionary grows (Table~\ref{tab:accuracy}). At 256,000 words, insertions are recovered in \AccIns{} of cases, substitutions in \AccSub{} and deletions in only \AccDel. Of the \WrongDel{} deletion failures, \ExactDel{} occur because the typed string is itself in the dictionary, so the exact match wins. The same happens in \ExactSub{} of \WrongSub{} substitution failures and \ExactIns{} of \WrongIns{} insertion failures. A large dictionary built from raw frequencies also admits rare or misspelled entries that shadow common words.
+\begin{table}[t]
+\caption{Share of held-out queries whose intended word is returned, by dictionary size and edit type.}\label{tab:accuracy}
+\centering\small\input{generated/accuracy}
+\end{table}
+
+Table~\ref{tab:cases} shows one concrete case of each kind at the largest size, written in Buckwalter transliteration and chosen as the first matching query. In the first, deleting a letter yields a rare entry, and exact match overrides a far more frequent intended word. In the second, one substitution produces a string that only the intended word explains best. In the third, the typo is within one edit of two words and frequency picks the other one.
+\begin{table}[t]
+\caption{Three audited cases at 256,000 words (Buckwalter transliteration).}\label{tab:cases}
+\centering\small\input{generated/cases}
+\end{table}
+
+\subsection{Choosing a method}
+When memory is available and the dictionary changes rarely, the symmetric-delete index is the clear choice. When memory or rebuild time is tight, the trie uses less than a fifth of the space, builds more than ten times faster and still answers in about a tenth of a millisecond. The BK-tree offers little here except simplicity and support for any metric. For accuracy, the next step is not a faster index but a better ranking: return several candidates, rank them with context, and allow a frequent neighbour to override a very rare exact match, tuned on development data.
+
+\section{Conclusion and Limitations}
+For one-edit correction of Arabic words, the symmetric-delete index is the fastest of the three at identical accuracy, at every size tested: \BestUs{}\,$\mu$s at 256,000 words against \TrieUs{}\,$\mu$s for the trie and \BKUs{}\,$\mu$s for the BK-tree. Its cost is several times more memory and a longer build.
+
+The study has clear limits. Errors are synthetic and uniform, not drawn from real typing, keyboard layout or common hamza confusions. Only radius one is tested; candidate generation for symmetric deletion grows quickly with the radius, and the ranking of methods may change. Targets are frequent words. The dictionaries come from one subtitle corpus. Timing is warm, single-threaded and from one machine, without tail latency or hardware counters. Absolute times differed noticeably between repeated runs on a shared virtual machine, although the order of the methods did not. Absolute times differed noticeably between repeated runs on a shared virtual machine, although the order of the methods did not. The libraries compared include RapidFuzz as a scorer but no third-party index, and we did not reproduce published timings: the cited studies use other dictionaries, error models and hardware, so their numbers are not comparable with ours.
+
+\subparagraph*{Reproducibility.} The repository downloads the pinned data and library, runs all checks and measurements, and regenerates every table and figure with \texttt{bash run.sh}. Repository: \textcolor{red}{[ADD GITHUB URL]}.
+
+\subparagraph*{Author Contributions.} Mohamed Abbas is responsible for the technical core: the search algorithms, the correctness tests, the timing and memory harness, the experimental runs and the ablations. Mohamed Abdelmonem Saber is responsible for the description of the experimental setup, the statistical analysis, tables and figures. Ehab Maher is responsible for the data pipeline, query generation, the introduction, related work and reference checking. Abdelrahman El-Leithy is responsible for the error analysis, the conclusions, the repository and the presentation material.
+
+\subparagraph*{AI Usage.} OpenAI ChatGPT was used to implement an earlier pilot, run it and draft an earlier report. Anthropic Claude was used to rewrite the C++ benchmark and analysis scripts, run them, produce the results analysis and draft this text. The team reran the complete benchmark on Google Colab; the numbers, tables and figures in this paper come from that run.
+
+\IfFileExists{plainurl.bst}{\bibliographystyle{plainurl}}{\bibliographystyle{plain}}
+\bibliography{refs}
+\end{document}

@@ -1,0 +1,11 @@
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+flags: -std=c++17 -O3 -DNDEBUG
+Linux 6.6.159+
+CPU(s):                                  2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.20GHz
+L1d cache:                               32 KiB (1 instance)
+L2 cache:                                256 KiB (1 instance)
+L3 cache:                                55 MiB (1 instance)
+               total        used        free      shared  buff/cache   available
+Mem:            12Gi       1.1Gi       9.0Gi       2.6Mi       2.9Gi        11Gi
+rapidfuzz-cpp cbdf84388cea0f12d8a02d9bac28d806b178302a
